@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Distributed E-Commerce Monitor</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
+  <style>
+    body {
+      background-color: #f1f5f9;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      color: #1e293b;
+    }
+    .navbar-custom {
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+    }
+    .card-modern {
+      border: none;
+      border-radius: 14px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+      transition: transform 0.15s ease;
+    }
+    .stat-card {
+      border-left: 4px solid #2563eb;
+    }
+    .shard-badge-1 { background-color: #dbeafe; color: #1e40af; }
+    .shard-badge-2 { background-color: #fef3c7; color: #92400e; }
+    .shard-badge-3 { background-color: #dcfce7; color: #166534; }
+    .replica-badge { background-color: #f3e8ff; color: #6b21a8; }
+    .table-scroll {
+      max-height: 290px;
+      overflow-y: auto;
+    }
+    .json-box {
+      background-color: #0f172a;
+      color: #38bdf8;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 0.82rem;
+      font-family: 'Consolas', monospace;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navbar -->
+  <nav class="navbar navbar-dark navbar-custom shadow-sm py-3 mb-4">
+    <div class="container d-flex flex-wrap justify-content-between align-items-center">
+      <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-diagram-3-fill fs-3 text-white"></i>
+        <div>
+          <h5 class="mb-0 fw-bold text-white">Distributed E-Commerce Monitor</h5>
+          <small class="text-white-50">Arsitektur Horizontal Sharding (3 Shards) + Read-Replica Failover</small>
+        </div>
+      </div>
+      <div class="d-flex gap-2 mt-2 mt-md-0">
+        <button onclick="seedData()" id="btnSeed" class="btn btn-warning btn-sm fw-semibold px-3 rounded-pill shadow-sm">
+          <i class="bi bi-database-fill-add me-1"></i> Seed 30 Customers
+        </button>
+        <button onclick="refreshAll()" class="btn btn-light btn-sm fw-semibold px-3 rounded-pill shadow-sm">
+          <i class="bi bi-arrow-clockwise me-1"></i> Refresh Data
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container pb-5">
+
+    <!-- Row 1: Global KPI Summary -->
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-lg-3">
+        <div class="card card-modern stat-card p-3">
+          <small class="text-muted fw-semibold text-uppercase">Total Pelanggan Global</small>
+          <h3 class="fw-bold mb-0 mt-1" id="kpiCustomers">0</h3>
+          <small class="text-primary mt-1"><i class="bi bi-layers"></i> Scatter-Gather Sum</small>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card card-modern stat-card p-3" style="border-left-color: #10b981;">
+          <small class="text-muted fw-semibold text-uppercase">Total Saldo Terdistribusi</small>
+          <h3 class="fw-bold mb-0 mt-1 text-success" id="kpiBalance">Rp 0</h3>
+          <small class="text-muted mt-1">Agregasi lintas shard</small>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card card-modern stat-card p-3" style="border-left-color: #f59e0b;">
+          <small class="text-muted fw-semibold text-uppercase">Shard Aktif</small>
+          <h3 class="fw-bold mb-0 mt-1" id="kpiActiveShards">-</h3>
+          <small class="text-muted mt-1">Modulo Key: <code>id % N</code></small>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card card-modern stat-card p-3" style="border-left-color: #8b5cf6;">
+          <small class="text-muted fw-semibold text-uppercase">Katalog Produk</small>
+          <h3 class="fw-bold mb-0 mt-1" id="kpiProducts">0 Item</h3>
+          <small class="text-muted mt-1">Full Replication (All Nodes)</small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Row 2: Node Status Cards -->
+    <h6 class="fw-bold text-secondary text-uppercase mb-2"><i class="bi bi-hdd-rack me-1"></i> Status Partisi & Kesehatan Node Database</h6>
+    <div class="row g-3 mb-4" id="shardCardsContainer">
+      <div class="col-12 text-muted small">Memuat status node...</div>
+    </div>
+
+    <!-- Row 3: Interactive Operations (Saga Transaction & Single-Shard Lookup) -->
+    <div class="row g-4 mb-4">
+      <!-- Transaksi Lintas Shard (Saga Pattern) -->
+      <div class="col-lg-6">
+        <div class="card card-modern h-100">
+          <div class="card-header bg-white border-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0 text-success"><i class="bi bi-arrow-left-right me-2"></i>Transaksi Lintas Shard (Saga Pattern)</h6>
+            <span class="badge bg-success-subtle text-success rounded-pill">CP / PC-EC</span>
+          </div>
+          <div class="card-body">
+            <p class="small text-muted mb-3">Simulasi transfer saldo antar-pelanggan di shard berbeda dengan <em>Compensating Rollback</em> otomatis jika gagal.</p>
+            <div class="row g-2 mb-3">
+              <div class="col-4">
+                <label class="form-label small fw-semibold mb-1">ID Pengirim</label>
+                <input id="fromId" type="number" class="form-control form-control-sm" value="1" placeholder="Contoh: 1">
+              </div>
+              <div class="col-4">
+                <label class="form-label small fw-semibold mb-1">ID Penerima</label>
+                <input id="toId" type="number" class="form-control form-control-sm" value="2" placeholder="Contoh: 2">
+              </div>
+              <div class="col-4">
+                <label class="form-label small fw-semibold mb-1">Nominal (Rp)</label>
+                <input id="amount" type="number" class="form-control form-control-sm" value="250000" placeholder="250000">
+              </div>
+            </div>
+            <div class="d-flex gap-2 mb-3">
+              <button onclick="doTransfer()" class="btn btn-success btn-sm fw-semibold px-3">
+                <i class="bi bi-send-check me-1"></i> Eksekusi Transfer
+              </button>
+              <button onclick="simulateRollback()" class="btn btn-outline-danger btn-sm fw-semibold px-3">
+                <i class="bi bi-arrow-counterclockwise me-1"></i> Uji Gagal & Rollback
+              </button>
+            </div>
+            <div id="txAlert"></div>
+            <pre id="txLog" class="json-box mb-0">Menunggu eksekusi transaksi...</pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Single-Shard Routing & Failover Lookup -->
+      <div class="col-lg-6">
+        <div class="card card-modern h-100">
+          <div class="card-header bg-white border-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0 text-primary"><i class="bi bi-search me-2"></i>Single-Shard Routing & Failover Lookup</h6>
+            <span class="badge bg-primary-subtle text-primary rounded-pill">AP / PA-EL</span>
+          </div>
+          <div class="card-body">
+            <p class="small text-muted mb-3">Mengarahkan query langsung ke 1 shard spesifik berdasarkan <code>customer_id % N</code> atau otomatis ke <code>replica-1</code> saat <code>shard-1</code> down.</p>
+            <div class="input-group input-group-sm mb-3">
+              <span class="input-group-text fw-semibold">Customer ID</span>
+              <input id="custId" type="number" class="form-control" value="7" placeholder="Masukkan ID (misal 7 atau 3)">
+              <button onclick="getCustomer()" class="btn btn-primary fw-semibold px-3">Cari Data</button>
+              <button onclick="quickLookup(3)" class="btn btn-outline-secondary" title="Cek ID 3 (Shard 1 / Replica 1)">Uji ID 3 (Failover)</button>
+            </div>
+            <div id="custVisualResult" class="mb-2"></div>
+            <pre id="custResult" class="json-box mb-0">Klik "Cari Data" untuk melihat routing shard...</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Row 4: Data Tables (Scatter-Gather Customers & Replicated Products) -->
+    <div class="row g-4">
+      <!-- Tabel Pelanggan (Scatter-Gather) -->
+      <div class="col-lg-7">
+        <div class="card card-modern">
+          <div class="card-header bg-white border-0 pt-3 d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0"><i class="bi bi-people-fill text-primary me-2"></i>Data Pelanggan Terdistribusi (Scatter-Gather)</h6>
+            <span class="badge bg-secondary rounded-pill" id="custCountBadge">0 records</span>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive table-scroll">
+              <table class="table table-hover align-middle mb-0 small">
+                <thead class="table-light sticky-top">
+                  <tr>
+                    <th class="ps-3">ID</th>
+                    <th>Nama Pelanggan</th>
+                    <th>Email</th>
+                    <th>Saldo</th>
+                    <th class="pe-3">Lokasi Node</th>
+                  </tr>
+                </thead>
+                <tbody id="customersTableBody">
+                  <tr><td colspan="5" class="text-center py-4 text-muted">Belum ada data. Klik "Seed 30 Customers" di atas.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabel Produk (Replicated) -->
+      <div class="col-lg-5">
+        <div class="card card-modern">
+          <div class="card-header bg-white border-0 pt-3 d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold mb-0"><i class="bi bi-box-seam-fill text-warning me-2"></i>Katalog Produk (Full Replication)</h6>
+            <span class="badge bg-info-subtle text-info-emphasis rounded-pill">Read-Local</span>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive table-scroll">
+              <table class="table table-hover align-middle mb-0 small">
+                <thead class="table-light sticky-top">
+                  <tr>
+                    <th class="ps-3">ID</th>
+                    <th>Nama Produk</th>
+                    <th>Harga</th>
+                    <th class="pe-3">Stok</th>
+                  </tr>
+                </thead>
+                <tbody id="productsTableBody">
+                  <tr><td colspan="4" class="text-center py-4 text-muted">Memuat produk...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const formatRp = (num) => 'Rp ' + Number(num || 0).toLocaleString('id-ID');
+
+    function getShardBadge(shardName) {
+      if (!shardName) return '';
+      if (shardName.includes('shard-1')) return `<span class="badge shard-badge-1 px-2 py-1 rounded-pill">${shardName}</span>`;
+      if (shardName.includes('shard-2')) return `<span class="badge shard-badge-2 px-2 py-1 rounded-pill">${shardName}</span>`;
+      if (shardName.includes('shard-3')) return `<span class="badge shard-badge-3 px-2 py-1 rounded-pill">${shardName}</span>`;
+      return `<span class="badge replica-badge px-2 py-1 rounded-pill">${shardName}</span>`;
+    }
+
+    async function seedData() {
+      const btn = document.getElementById('btnSeed');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Seeding...';
+      try {
+        const r = await fetch('/seed', { method: 'POST' });
+        const d = await r.json();
+        if (d.error) throw new Error(d.error);
+        await refreshAll();
+      } catch (e) {
+        alert('Gagal melakukan seed: ' + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-database-fill-add me-1"></i> Seed 30 Customers';
+      }
+    }
+
+    async function loadSummary() {
+      const r = await fetch('/analytics/summary');
+      const d = await r.json();
+      const g = d.global;
+
+      document.getElementById('kpiCustomers').textContent = g.total_customers;
+      document.getElementById('kpiBalance').textContent = formatRp(g.total_balance);
+
+      const activeCount = d.breakdown_per_shard.filter(s => s.status === 'UP').length;
+      document.getElementById('kpiActiveShards').textContent = `${activeCount} / ${d.breakdown_per_shard.length} UP`;
+
+      const container = document.getElementById('shardCardsContainer');
+      container.innerHTML = d.breakdown_per_shard.map(s => {
+        const isUp = s.status === 'UP';
+        return `
+          <div class="col-md-4">
+            <div class="card card-modern p-3 h-100 border-top border-4 ${isUp ? 'border-success' : 'border-danger'}">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="fw-bold text-uppercase"><i class="bi bi-server me-1"></i> ${s.shard}</span>
+                <span class="badge ${isUp ? 'bg-success' : 'bg-danger'} rounded-pill">${s.status}</span>
+              </div>
+              <div class="d-flex justify-content-between small text-muted">
+                <span>Jumlah Pelanggan:</span>
+                <strong class="text-dark">${s.total_customers} orang</strong>
+              </div>
+              <div class="d-flex justify-content-between small text-muted mt-1">
+                <span>Total Saldo Partisi:</span>
+                <strong class="text-dark">${formatRp(s.total_balance)}</strong>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function loadCustomers() {
+      const r = await fetch('/customers');
+      const d = await r.json();
+      document.getElementById('custCountBadge').textContent = `${d.total} records`;
+      const tbody = document.getElementById('customersTableBody');
+      if (!d.data || d.data.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">Belum ada data pelanggan. Klik tombol <strong>Seed 30 Customers</strong> di kanan atas.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = d.data.map(c => `
+        <tr>
+          <td class="ps-3 fw-bold">#${c.id}</td>
+          <td>${c.name}</td>
+          <td class="text-muted">${c.email}</td>
+          <td class="fw-semibold text-success">${formatRp(c.balance)}</td>
+          <td class="pe-3">${getShardBadge(c.shard)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadProducts() {
+      const r = await fetch('/products');
+      const d = await r.json();
+      const tbody = document.getElementById('productsTableBody');
+      if (!d.data || d.data.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted">Produk tidak tersedia.</td></tr>';
+        return;
+      }
+      document.getElementById('kpiProducts').textContent = `${d.data.length} Item`;
+      tbody.innerHTML = d.data.map(p => `
+        <tr>
+          <td class="ps-3 fw-bold">${p.id}</td>
+          <td>${p.name}</td>
+          <td class="fw-semibold">${formatRp(p.price)}</td>
+          <td class="pe-3"><span class="badge bg-light text-dark border">${p.stock} unit</span></td>
+        </tr>
+      `).join('');
+    }
+
+    async function doTransfer() {
+      const body = {
+        fromId: document.getElementById('fromId').value,
+        toId: document.getElementById('toId').value,
+        amount: document.getElementById('amount').value
+      };
+      const r = await fetch('/transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const res = await r.json();
+      document.getElementById('txLog').textContent = JSON.stringify(res, null, 2);
+
+      const alertBox = document.getElementById('txAlert');
+      if (res.status === 'COMMITTED') {
+        alertBox.innerHTML = `<div class="alert alert-success py-2 small mb-2"><i class="bi bi-check-circle-fill me-1"></i> <strong>Sukses!</strong> Transaksi lintas shard (${res.saga_route}) berhasil di-commit.</div>`;
+      } else {
+        const msg = res.step_3_rollback || res.detail || res.reason || res.error;
+        alertBox.innerHTML = `<div class="alert alert-warning py-2 small mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i> <strong>${res.status}:</strong> ${msg}</div>`;
+      }
+      await refreshAll();
+    }
+
+    function simulateRollback() {
+      document.getElementById('fromId').value = 1;
+      document.getElementById('toId').value = 999;
+      document.getElementById('amount').value = 250000;
+      doTransfer();
+    }
+
+    async function getCustomer() {
+      const id = document.getElementById('custId').value;
+      const r = await fetch('/customers/' + id);
+      const res = await r.json();
+      document.getElementById('custResult').textContent = JSON.stringify(res, null, 2);
+
+      const visual = document.getElementById('custVisualResult');
+      if (res.data) {
+        visual.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center bg-light border rounded px-3 py-2 small">
+            <div><strong>${res.data.name}</strong> (${res.data.email}) — Saldo: <span class="text-success fw-bold">${formatRp(res.data.balance)}</span></div>
+            <div>Source: ${getShardBadge(res.source)}</div>
+          </div>
+        `;
+      } else {
+        visual.innerHTML = `<div class="alert alert-danger py-1 px-2 small mb-0">${res.message || res.error}</div>`;
+      }
+    }
+
+    function quickLookup(id) {
+      document.getElementById('custId').value = id;
+      getCustomer();
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadSummary(), loadCustomers(), loadProducts()]);
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>
